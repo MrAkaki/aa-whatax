@@ -86,3 +86,40 @@ class StaffPaymentsViewTest(TestCase):
         self.assertIn("Adjustment", kinds)
         self.assertContains(resp, "Payment (auto)")
         self.assertContains(resp, "Adjustment")
+
+
+class PlayerAdjustViewTest(StaffPaymentsViewTest):
+    def _post(self, kind, amount):
+        self.client.force_login(self.user)
+        return self.client.post(
+            f"/whatax/staff/outstanding/{self.payer.id}/adjust/",
+            {"kind": kind, "amount": amount, "comment": "note"},
+        )
+
+    def _second_record(self):
+        start, end = month_bounds(2026, 6)
+        period = TaxPeriod.objects.create(year=2026, month=6, period_start=start, period_end=end)
+        return TaxRecord.objects.create(
+            tax_period=period, user=self.payer, tax_due=Decimal("50.00")
+        )
+
+    def test_payment_settles_oldest_debt_first(self):
+        newer = self._second_record()
+        self._post("payment", "120.00")
+        self.assertEqual(TaxRecord.objects.get(pk=self.record.pk).balance, Decimal("0"))
+        self.assertEqual(TaxRecord.objects.get(pk=newer.pk).balance, Decimal("-30.00"))
+
+    def test_surplus_stays_as_credit_on_newest(self):
+        newer = self._second_record()
+        self._post("reduce", "170.00")
+        self.assertEqual(TaxRecord.objects.get(pk=newer.pk).balance, Decimal("20.00"))
+
+    def test_increase_adds_to_newest_debt(self):
+        newer = self._second_record()
+        self._post("increase", "10.00")
+        self.assertEqual(TaxRecord.objects.get(pk=self.record.pk).balance, Decimal("-100.00"))
+        self.assertEqual(TaxRecord.objects.get(pk=newer.pk).balance, Decimal("-60.00"))
+
+    def test_negative_amount_rejected(self):
+        self._post("payment", "-5")
+        self.assertFalse(BalanceAdjustment.objects.exists())

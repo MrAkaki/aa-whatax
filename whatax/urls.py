@@ -18,6 +18,11 @@ urlpatterns = [
     # Staff
     path("staff/", views.staff, name="staff"),
     path("staff/outstanding/", views.staff_outstanding, name="staff_outstanding"),
+    path(
+        "staff/outstanding/<int:user_id>/adjust/",
+        views.player_adjust,
+        name="player_adjust",
+    ),
     path("staff/payments/", views.staff_payments, name="staff_payments"),
     path(
         "staff/mining/<int:year>/<int:month>/",

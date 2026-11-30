@@ -130,6 +130,32 @@ def add_balance_adjustment(record, amount: Decimal, *, reason: str, user):
     return adj
 
 
+@transaction.atomic
+def add_player_adjustment(user, amount: Decimal, *, reason: str, created_by) -> int:
+    """Spread a signed amount over a player's owing records. Returns records touched.
+
+    Credits (+) settle the oldest debt first, with any surplus left as credit on
+    the newest owing record. Debits (-) land on the newest owing record.
+    """
+    records = [r for r in _outstanding_records(user) if r.balance < 0]
+    if not records:
+        return 0
+    if amount < 0:
+        add_balance_adjustment(records[-1], amount, reason=reason, user=created_by)
+        return 1
+
+    remaining = amount
+    touched = 0
+    for record in records:
+        credit = remaining if record is records[-1] else min(remaining, -record.balance)
+        add_balance_adjustment(record, credit, reason=reason, user=created_by)
+        touched += 1
+        remaining -= credit
+        if remaining <= 0:
+            break
+    return touched
+
+
 def assign_payment(payment, record, *, user=None):
     """Manually (re)assign an unmatched payment to a record (Staff action)."""
     if payment.tax_record_id and payment.tax_record_id != getattr(record, "id", None):

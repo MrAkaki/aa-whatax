@@ -44,6 +44,7 @@ from whatax.forms import (
     KosCharacterForm,
     MoonGroupForm,
     OffWalletPaymentForm,
+    PlayerBalanceForm,
     StructureGoodOreForm,
     TaxConfigurationForm,
     TaxEditForm,
@@ -340,6 +341,7 @@ def staff_outstanding(request):
         "active_subtab": "outstanding",
         "debt_rows": debt_rows,
         "debt_total": debt_total,
+        "balance_form": PlayerBalanceForm(auto_id=False),
         "unregistered_rows": unregistered_rows,
         "unregistered_total": unregistered_total,
         "unregistered_months": [f"{y1}-{m1:02d}", f"{y2}-{m2:02d}"],
@@ -605,6 +607,34 @@ def record_adjust(request, record_id):
     else:
         messages.error(request, "Invalid adjustment.")
     return redirect("whatax:period", period_id=record.tax_period_id)
+
+
+@staff_required
+@require_POST
+def player_adjust(request, user_id):
+    """Add a payment or change the debt of a player, across their owing records."""
+    from django.contrib.auth.models import User
+
+    player = get_object_or_404(User, pk=user_id)
+    form = PlayerBalanceForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Invalid entry (need a positive amount and a comment).")
+        return redirect("whatax:staff_outstanding")
+
+    kind = form.cleaned_data["kind"]
+    amount = form.cleaned_data["amount"]
+    prefix = "Off-wallet payment: " if kind == PlayerBalanceForm.PAYMENT else ""
+    touched = matching.add_player_adjustment(
+        player,
+        -amount if kind == PlayerBalanceForm.INCREASE else amount,
+        reason=prefix + form.cleaned_data["comment"],
+        created_by=request.user,
+    )
+    if touched:
+        messages.success(request, f"Balance updated for {player}.")
+    else:
+        messages.error(request, f"{player} has no outstanding debt.")
+    return redirect("whatax:staff_outstanding")
 
 
 @staff_required

@@ -145,6 +145,33 @@ class OffWalletPaymentForm(forms.Form):
     )
 
 
+class PlayerBalanceForm(forms.Form):
+    """Record a payment, or raise/lower what a player owes."""
+
+    PAYMENT = "payment"
+    REDUCE = "reduce"
+    INCREASE = "increase"
+
+    kind = forms.ChoiceField(
+        label="Type",
+        choices=[
+            (PAYMENT, "Payment received"),
+            (REDUCE, "Reduce what they owe"),
+            (INCREASE, "Increase what they owe"),
+        ],
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    amount = forms.DecimalField(
+        max_digits=20,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        widget=forms.NumberInput(attrs={"class": "form-control form-control-sm"}),
+    )
+    comment = forms.CharField(
+        widget=forms.Textarea(attrs={"rows": 2, "class": "form-control form-control-sm"}),
+    )
+
+
 class KosCharacterForm(forms.Form):
     """Add a kill-on-sight character by name; the view resolves it via ESI."""
 

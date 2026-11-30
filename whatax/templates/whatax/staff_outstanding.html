@@ -10,22 +10,32 @@
   <div class="card-body table-responsive">
     <table class="table table-sm table-striped whatax-paginate">
       <thead><tr>
-        <th>{% translate "Player" %}</th><th>{% translate "Owed" %}</th>
+        <th>{% translate "Player" %}</th><th>{% translate "Owed" %}</th><th>{% translate "Actions" %}</th>
       </tr></thead>
       <tbody>
       {% for row in debt_rows %}
         <tr>
           <td>{{ row.user }}</td>
           <td class="text-danger">{{ row.owed|intcomma }}</td>
+          <td>
+            <details>
+              <summary class="btn btn-sm btn-outline-secondary">{% translate "Adjust balance" %}</summary>
+              <form method="post" action="{% url 'whatax:player_adjust' row.user.id %}" class="mt-2">
+                {% csrf_token %}{{ balance_form.as_p }}
+                <button class="btn btn-sm btn-primary">{% translate "Save" %}</button>
+              </form>
+            </details>
+          </td>
         </tr>
       {% empty %}
-        <tr><td colspan="2" class="text-muted">{% translate "No outstanding debts." %}</td></tr>
+        <tr><td colspan="3" class="text-muted">{% translate "No outstanding debts." %}</td></tr>
       {% endfor %}
       </tbody>
       <tfoot>
         <tr class="fw-bold">
           <td>{% translate "Grand total" %}</td>
           <td class="text-danger">{{ debt_total|intcomma }}</td>
+          <td></td>
         </tr>
       </tfoot>
     </table>
