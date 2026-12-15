@@ -63,11 +63,22 @@ def _dashboard_url() -> str:
     return f"{base}{rel}" if base else rel
 
 
+def _pct(part, whole) -> str:
+    """``part`` as a percentage of ``whole`` with one decimal; ``—`` when ``whole`` is empty."""
+    return f"{part / whole * 100:.1f}%" if whole else "—"
+
+
+def _ore_lines(ores) -> str:
+    """Bullet list of ExtractionOre rows: m³ and share of the chunk."""
+    total = sum((o.volume_m3 for o in ores), 0)
+    return "\n".join(f"• {o.ore_type}: {o.volume_m3:,.0f} m³ ({_pct(o.volume_m3, total)})" for o in ores)
+
+
 def _ore_amounts(extraction) -> str:
     """Markdown bullet list of the chunk's ore composition, falling back to the prior chunk."""
     ores = list(extraction.ores.select_related("ore_type").order_by("-volume_m3"))
     if ores:
-        return "\n".join(f"• {o.ore_type}: {o.volume_m3:,.0f} m³" for o in ores)
+        return _ore_lines(ores)
 
     from whatax.models import ExtractionOre, MoonExtraction
 
@@ -79,11 +90,10 @@ def _ore_amounts(extraction) -> str:
     )
     if prior is None:
         return "_composition unknown_"
-    fallback = ExtractionOre.objects.filter(extraction=prior).select_related(
-        "ore_type"
-    ).order_by("-volume_m3")
-    lines = "\n".join(f"• {o.ore_type}: {o.volume_m3:,.0f} m³" for o in fallback)
-    return f"_approximate — from the previous chunk:_\n{lines}"
+    fallback = list(
+        ExtractionOre.objects.filter(extraction=prior).select_related("ore_type").order_by("-volume_m3")
+    )
+    return f"_approximate — from the previous chunk:_\n{_ore_lines(fallback)}"
 
 
 # --- Events -----------------------------------------------------------------
@@ -149,8 +159,10 @@ def notify_moon_dead(extraction) -> bool:
     """Webhook that a moon hit the dead threshold (idempotent on notified_dead_at)."""
     if extraction.notified_dead_at is not None:
         return False
+    fraction = extraction.dead_fraction
+    mined_line = f" (**{fraction * 100:.1f}%** mined)" if fraction is not None else ""
     description = (
-        f"**{extraction.structure}** has hit the dead threshold — the good ore is "
+        f"**{extraction.structure}** has hit the dead threshold{mined_line} — the good ore is "
         "mined out.\n\nThere may be some left-overs, but you don't need to mine "
         "them unless you're already on grid."
     )
@@ -170,11 +182,15 @@ def notify_belt_despawned(extraction) -> bool:
     fraction = extraction.dead_fraction
     mined_line = f"{fraction * 100:.1f}% of the good ore was mined.\n\n" if fraction is not None else ""
     left = moons.leftovers(extraction)
+    chunk_total = sum((o.volume_m3 for o in extraction.ores.all()), 0)
     if left:
         lines = "\n".join(
-            f"• {o.ore_type}{'' if o.is_good_ore else ' (not good ore)'}: {v:,.0f} m³ left"
+            f"• {o.ore_type}{'' if o.is_good_ore else ' (not good ore)'}: {v:,.0f} m³ left "
+            f"({_pct(v, o.volume_m3)} of its {o.volume_m3:,.0f} m³)"
             for o, v in left
         )
+        left_total = sum((v for _, v in left), 0)
+        lines += f"\n\n**Total left:** {left_total:,.0f} m³ ({_pct(left_total, chunk_total)} of the chunk)"
     else:
         lines = "_nothing left_"
     description = (
@@ -193,17 +209,29 @@ def notify_moon_jackpot(extraction, jackpot_units: dict) -> bool:
 
     ``jackpot_units`` maps jackpot ore type ID -> units mined so far (see moons.jackpot_mined).
     """
+    from decimal import Decimal
+
     from eveuniverse.models import EveType
 
     from whatax.core import moons
 
     if extraction.notified_jackpot_at is not None:
         return False
-    names = {t.id: t.name for t in EveType.objects.filter(id__in=jackpot_units)}
-    lines = "\n".join(
-        f"• {names.get(t, t)}: {units:,} units mined so far"
-        for t, units in sorted(jackpot_units.items(), key=lambda kv: kv[1], reverse=True)
-    )
+    types = {t.id: t for t in EveType.objects.filter(id__in=jackpot_units)}
+    # A jackpot ore ("Glistening Zeolites") replaces its base ore ("Zeolites") 1:1 in the chunk.
+    chunk = {str(o.ore_type.name): o.volume_m3 for o in extraction.ores.select_related("ore_type")}
+    chunk_total = sum(chunk.values(), 0)
+    rows, mined_total = [], Decimal(0)
+    for type_id, units in sorted(jackpot_units.items(), key=lambda kv: kv[1], reverse=True):
+        t = types.get(type_id)
+        m3 = Decimal(units) * Decimal(str(t.volume or 0)) if t else Decimal(0)
+        mined_total += m3
+        base_m3 = chunk.get(t.name.split(" ", 1)[-1]) if t else None
+        share = f" ({_pct(m3, base_m3)} of its {base_m3:,.0f} m³)" if base_m3 else ""
+        rows.append(f"• {t.name if t else type_id}: {m3:,.0f} m³ mined so far{share}")
+    lines = "\n".join(rows)
+    if chunk_total:
+        lines += f"\n\n**Total:** {mined_total:,.0f} m³ ({_pct(mined_total, chunk_total)} of the chunk)"
     despawn = int(moons.despawn_time(extraction).timestamp())
     description = (
         f"💎 **{extraction.structure}** popped a **JACKPOT** belt!\n\n"
