@@ -399,18 +399,34 @@ def _apply_pop(note):
 
 @shared_task(**_RETRY)
 def sweep_structure_health():
-    """One hourly health pass: recompute dead % for live belts and notify on transition."""
+    """One hourly health pass: recompute dead % for live belts; notify on dead and on despawn."""
     if not _enabled():
         return
-    from whatax.notifications import notify_moon_dead
+    from whatax.models import MoonExtraction
+    from whatax.notifications import notify_belt_despawned, notify_moon_dead, notify_moon_jackpot
 
     with _lock("sweep_structure_health") as ok:
         if not ok:
             return
 
+        # Jackpots only show up in the mining ledger (fracture notifications list base ores).
+        for extraction in moons.live_extractions(
+            statuses=(MoonExtraction.Status.POPPED, MoonExtraction.Status.DEAD)
+        ).filter(notified_jackpot_at__isnull=True):
+            if jackpot := moons.jackpot_mined(extraction):
+                notify_moon_jackpot(extraction, jackpot)
+
         for extraction in moons.live_extractions():
             if moons.recompute_dead(extraction):
                 notify_moon_dead(extraction)
+
+        # Retry dead moons whose notification failed (status flips before the send).
+        for extraction in moons.unnotified_dead_extractions():
+            notify_moon_dead(extraction)
+
+        # Belts that expired without going dead (recomputed above, so figures are final).
+        for extraction in moons.unnotified_despawned_extractions():
+            notify_belt_despawned(extraction)
 
 
 @shared_task(**_RETRY)

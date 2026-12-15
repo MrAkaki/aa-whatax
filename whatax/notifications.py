@@ -154,7 +154,67 @@ def notify_moon_dead(extraction) -> bool:
         "mined out.\n\nThere may be some left-overs, but you don't need to mine "
         "them unless you're already on grid."
     )
-    _send_webhook(embed=_embed("Whale Tax — Moon Dead", description, color=0xC0392B))
+    if not _send_webhook(embed=_embed("Whale Tax — Moon Dead", description, color=0xC0392B)):
+        return False  # leave notified_dead_at unset so the next sweep retries
     extraction.notified_dead_at = eve_now()
     extraction.save(update_fields=["notified_dead_at"])
+    return True
+
+
+def notify_belt_despawned(extraction) -> bool:
+    """Webhook that a popped belt expired without going dead, with what was left."""
+    from whatax.core import moons
+
+    if extraction.notified_despawn_at is not None:
+        return False
+    fraction = extraction.dead_fraction
+    mined_line = f"{fraction * 100:.1f}% of the good ore was mined.\n\n" if fraction is not None else ""
+    left = moons.leftovers(extraction)
+    if left:
+        lines = "\n".join(
+            f"• {o.ore_type}{'' if o.is_good_ore else ' (not good ore)'}: {v:,.0f} m³ left"
+            for o, v in left
+        )
+    else:
+        lines = "_nothing left_"
+    description = (
+        f"**{extraction.structure}** belt has despawned.\n\n{mined_line}"
+        f"**Left-overs:**\n{lines}"
+    )
+    if not _send_webhook(embed=_embed("Whale Tax — Belt Despawned", description, color=0x7F8C8D)):
+        return False
+    extraction.notified_despawn_at = eve_now()
+    extraction.save(update_fields=["notified_despawn_at"])
+    return True
+
+
+def notify_moon_jackpot(extraction, jackpot_units: dict) -> bool:
+    """Extra webhook when jackpot ore is found in a belt (idempotent on notified_jackpot_at).
+
+    ``jackpot_units`` maps jackpot ore type ID -> units mined so far (see moons.jackpot_mined).
+    """
+    from eveuniverse.models import EveType
+
+    from whatax.core import moons
+
+    if extraction.notified_jackpot_at is not None:
+        return False
+    names = {t.id: t.name for t in EveType.objects.filter(id__in=jackpot_units)}
+    lines = "\n".join(
+        f"• {names.get(t, t)}: {units:,} units mined so far"
+        for t, units in sorted(jackpot_units.items(), key=lambda kv: kv[1], reverse=True)
+    )
+    despawn = int(moons.despawn_time(extraction).timestamp())
+    description = (
+        f"💎 **{extraction.structure}** popped a **JACKPOT** belt!\n\n"
+        "Every moon ore in a jackpot belt is the top-tier variant (Glistening, Shimmering, "
+        "Twinkling, Glowing or Shining), which reprocesses for **+100% yield** — roughly "
+        "double the minerals of standard ore.\n\n"
+        f"**Jackpot ore seen in the mining ledger:**\n{lines}\n\n"
+        f"Belt despawns <t:{despawn}:R> — get everyone on grid!"
+    )
+    if not _send_webhook(embed=_embed("Whale Tax — JACKPOT Moon", description, color=0xF1C40F)):
+        return False
+    extraction.notified_jackpot_at = eve_now()
+    extraction.save(update_fields=["notified_jackpot_at"])
     return True

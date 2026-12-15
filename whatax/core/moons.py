@@ -7,6 +7,7 @@ import yaml
 from eveuniverse.models import EveType
 
 from whatax import app_settings
+from whatax.core.config import get_config
 from whatax.core.timeutils import eve_now
 
 # eveuniverse EveGroup ids for moon ores; the seed set for the good-ore default.
@@ -107,26 +108,108 @@ def despawn_time(extraction) -> dt.datetime:
     return _pop_anchor(extraction) + dt.timedelta(days=BELT_LIFETIME_DAYS)
 
 
-def live_extractions(now: dt.datetime | None = None):
-    """Popped extractions whose belt can still be mined (or only just despawned)."""
+def live_extractions(now: dt.datetime | None = None, statuses=None):
+    """Extractions (default: popped) whose belt can still be mined (or only just despawned)."""
     from django.db.models import Q
 
     from whatax.models import MoonExtraction
 
     now = now or eve_now()
     cutoff = now - dt.timedelta(days=BELT_LIFETIME_DAYS + 1)
-    return MoonExtraction.objects.filter(status=MoonExtraction.Status.POPPED).filter(
+    statuses = statuses or (MoonExtraction.Status.POPPED,)
+    return MoonExtraction.objects.filter(status__in=statuses).filter(
         Q(popped_at__gte=cutoff)
         | Q(popped_at__isnull=True, natural_decay_time__gte=cutoff)
         | Q(popped_at__isnull=True, natural_decay_time__isnull=True, chunk_arrival_time__gte=cutoff)
     )
 
 
+# "Jackpot" moon ores (dogma meta level 5): Glistening, Shimmering, Twinkling, Glowing and
+# Shining variants of the R4-R64 ores, type IDs 46281-46319 (odd), +100% reprocessing yield.
+# Extraction/fracture notifications only list the base ores, so a jackpot is only visible
+# once someone mines it (mining ledger).
+JACKPOT_ORE_TYPE_IDS = frozenset(range(46281, 46320, 2))
+
+
+def jackpot_mined(extraction) -> dict[int, int]:
+    """Units of jackpot ore mined from this belt so far, by type (empty = not seen/no jackpot)."""
+    from django.db.models import Sum
+
+    from whatax.models import MiningLedgerEntry
+
+    window_start, window_end = mining_window(extraction)
+    rows = (
+        MiningLedgerEntry.objects.filter(
+            structure=extraction.structure,
+            ore_type_id__in=JACKPOT_ORE_TYPE_IDS,
+            quantity__gt=0,
+            recorded_date__gte=window_start,
+            recorded_date__lte=window_end,
+        )
+        .values("ore_type_id")
+        .annotate(units=Sum("quantity"))
+    )
+    return {r["ore_type_id"]: r["units"] for r in rows}
+
+
+def mined_by_ore(extraction, ore_type_ids) -> dict[int, Decimal]:
+    """m³ mined per ore type (ledger quantity × per-unit volume) within the belt's lifetime."""
+    from whatax.models import MiningLedgerEntry
+
+    window_start, window_end = mining_window(extraction)
+    volumes = {
+        t.id: Decimal(str(t.volume or 0)) for t in EveType.objects.filter(id__in=ore_type_ids)
+    }
+    rows = MiningLedgerEntry.objects.filter(
+        structure=extraction.structure,
+        ore_type_id__in=ore_type_ids,
+        recorded_date__gte=window_start,
+        recorded_date__lte=window_end,
+    )
+    mined: dict[int, Decimal] = {}
+    for r in rows:
+        mined[r.ore_type_id] = mined.get(r.ore_type_id, Decimal("0")) + (
+            Decimal(r.quantity) * volumes.get(r.ore_type_id, Decimal("0"))
+        )
+    return mined
+
+
+def leftovers(extraction) -> list[tuple]:
+    """(ExtractionOre, m³ left) for each composition ore with ore left, largest first."""
+    ores = list(extraction.ores.select_related("ore_type"))
+    mined = mined_by_ore(extraction, [o.ore_type_id for o in ores])
+    left = [(o, Decimal(str(o.volume_m3)) - mined.get(o.ore_type_id, Decimal("0"))) for o in ores]
+    return sorted(((o, v) for o, v in left if v > 0), key=lambda x: x[1], reverse=True)
+
+
+def unnotified_despawned_extractions(now: dt.datetime | None = None):
+    """Popped belts that despawned within the last day and haven't had a despawn notice."""
+    now = now or eve_now()
+    recent = now - dt.timedelta(days=1)
+    return [
+        e
+        for e in live_extractions(now).filter(notified_despawn_at__isnull=True)
+        if recent <= despawn_time(e) <= now
+    ]
+
+
+def unnotified_dead_extractions(now: dt.datetime | None = None):
+    """Recently-dead extractions whose dead webhook never went out."""
+    from whatax.models import MoonExtraction
+
+    now = now or eve_now()
+    return MoonExtraction.objects.filter(
+        status=MoonExtraction.Status.DEAD,
+        notified_dead_at__isnull=True,
+        dead_at__gte=now - dt.timedelta(days=BELT_LIFETIME_DAYS),
+    )
+
+
 def recompute_dead(extraction, threshold: Decimal | None = None) -> bool:
     """Recompute the dead-% and flip to ``dead`` past the threshold."""
-    from whatax.models import MiningLedgerEntry, MoonExtraction
+    from whatax.models import MoonExtraction
 
-    threshold = threshold if threshold is not None else app_settings.WHATAX_DEAD_THRESHOLD
+    threshold = threshold if threshold is not None else get_config().dead_threshold
 
     good_ore_ids = good_ore_ids_for(extraction.structure)
     ores = list(extraction.ores.all())
@@ -152,21 +235,7 @@ def recompute_dead(extraction, threshold: Decimal | None = None) -> bool:
 
     # Numerator: good ore mined (ledger quantity × per-unit volume) within this belt's
     # lifetime only; later mining at the same structure belongs to later extractions.
-    window_start, window_end = mining_window(extraction)
-    volumes = {
-        t.id: Decimal(str(t.volume or 0))
-        for t in EveType.objects.filter(id__in=good_ore_ids)
-    }
-    rows = MiningLedgerEntry.objects.filter(
-        structure=extraction.structure,
-        ore_type_id__in=good_ore_ids,
-        recorded_date__gte=window_start,
-        recorded_date__lte=window_end,
-    )
-    mined = sum(
-        (Decimal(r.quantity) * volumes.get(r.ore_type_id, Decimal("0")) for r in rows),
-        Decimal("0"),
-    )
+    mined = sum(mined_by_ore(extraction, good_ore_ids).values(), Decimal("0"))
     extraction.mined_good_ore_m3 = mined
 
     crossed = False

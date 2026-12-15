@@ -41,6 +41,7 @@ class TaxConfigurationForm(forms.ModelForm):
             "mineral_price_basis",
             "grace_period_days",
             "tax_edit_window_days",
+            "dead_threshold",
             "exclude_highsec",
             "exclude_lowsec",
             "exclude_nullsec",

@@ -752,7 +752,8 @@ null) enqueue the moon-pop notification, then stamp `notified_pop_at`.
 Computed in **volume (m³)**, since `oreVolumeByType` is volumetric and different
 ores have different per-unit volumes:
 
-`dead = mined_good_ore_m3 / total_good_ore_m3 ≥ WHATAX_DEAD_THRESHOLD (0.95)`,
+`dead = mined_good_ore_m3 / total_good_ore_m3 ≥ dead_threshold`, where `dead_threshold`
+is set in the Admin tab (default 0.925, seeded from `WHATAX_DEAD_THRESHOLD`),
 counting **only** ores in the structure's effective good-ore set (the global
 `GoodOreDefault` ± per-structure `StructureGoodOre` overrides — see [§5](#5-data-model)).
 
@@ -815,7 +816,7 @@ manage via `django-celery-beat` admin.
 | `whatax.sync_mining_ledger` | every 1–3h | Land observer ledger rows. |
 | `whatax.sync_moon_extractions` | hourly | Extraction schedule. |
 | `whatax.poll_corp_notifications` | every 15–30 min | Moon pop/fracture events. |
-| `whatax.sweep_structure_health` | hourly | Recompute dead % + DM staff on low fuel / off-schedule pops. |
+| `whatax.sweep_structure_health` | hourly | Recompute dead % + belt-despawned summary + DM staff on low fuel / off-schedule pops. |
 | `whatax.sync_and_reconcile_payments` | every 30–60 min | Land wallet rows, then match payments. |
 | `whatax.run_monthly_tax` | **1st of month, ~00:30** | Emit previous month's bills + notify. |
 
@@ -994,7 +995,7 @@ WHATAX_JANICE_BASE_URL       = "https://janice.e-351.com/api/rest/v2"
 WHATAX_JANICE_MARKET_ID      = 2         # 2 = Jita
 WHATAX_PRICE_CACHE_TTL       = 3600      # seconds
 WHATAX_LEDGER_LOOKBACK_DAYS  = 30        # ESI observer depth
-WHATAX_DEAD_THRESHOLD        = 0.95      # good-ore fraction for "dead"
+WHATAX_DEAD_THRESHOLD        = 0.925     # good-ore fraction for "dead"
 WHATAX_DEAD_COUNT_FROM_POP   = True      # count mining only from pop - lead (False: from chunk arrival)
 WHATAX_DEAD_POP_LEAD_HOURS   = 2         # hours before the pop to start counting
 

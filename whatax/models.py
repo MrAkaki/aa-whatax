@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from allianceauth.eveonline.models import EveCorporationInfo
 from django.contrib.auth.models import User
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from eveuniverse.models import EveEntity, EveMoon, EveSolarSystem, EveType
@@ -88,6 +89,12 @@ class TaxConfiguration(models.Model):
     )
     fuel_critical_days = models.PositiveSmallIntegerField(
         default=2, help_text=_("At or below this many days, escalate the low-fuel DM to every 6h.")
+    )
+    dead_threshold = models.DecimalField(
+        default=app_settings.WHATAX_DEAD_THRESHOLD,
+        validators=[MinValueValidator(Decimal("0.5")), MaxValueValidator(Decimal("1"))],
+        help_text=_("Fraction of a belt's good ore mined before it is flagged dead, e.g. 0.925."),
+        **_RATE,
     )
     exclude_highsec = models.BooleanField(default=False)
     exclude_lowsec = models.BooleanField(default=False)
@@ -524,6 +531,8 @@ class MoonExtraction(models.Model):
     dead_at = models.DateTimeField(null=True, blank=True)
     notified_pop_at = models.DateTimeField(null=True, blank=True)
     notified_dead_at = models.DateTimeField(null=True, blank=True)
+    notified_despawn_at = models.DateTimeField(null=True, blank=True)
+    notified_jackpot_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [

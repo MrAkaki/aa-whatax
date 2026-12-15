@@ -22,7 +22,8 @@ WHATAX_PRICE_CACHE_TTL = int(_get("WHATAX_PRICE_CACHE_TTL", 3600))
 WHATAX_LEDGER_LOOKBACK_DAYS = int(_get("WHATAX_LEDGER_LOOKBACK_DAYS", 30))
 
 # Good-ore fraction at which a moon is considered "dead".
-WHATAX_DEAD_THRESHOLD = Decimal(str(_get("WHATAX_DEAD_THRESHOLD", "0.95")))
+# Initial default only; the live value is TaxConfiguration.dead_threshold (Admin tab).
+WHATAX_DEAD_THRESHOLD = Decimal(str(_get("WHATAX_DEAD_THRESHOLD", "0.925")))
 
 # Count mining toward dead-% only from the pop (notification time minus the lead below).
 # Off = count from the chunk arrival date.
