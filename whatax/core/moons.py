@@ -84,6 +84,11 @@ def good_ore_ids_for(structure) -> set[int]:
     return (defaults - excludes) | includes
 
 
+# An arrived chunk stays unfractured until a manual fracture or the auto-fracture
+# (3h, up to ~3.7h with a stability rig), then the fracture notification can lag a poll.
+# Bounded so a missed fracture notification can't keep a chunk "ready" forever.
+FRACTURE_READY_WINDOW = dt.timedelta(hours=12)
+
 # A fractured belt lasts 48h. Standup M-Set Moon Drilling Stability rigs extend it
 # (SDE attr 2708 moonRigAsteroidDecayBonus: T1 +50% = 72h, T2 +100% = 96h).
 BASE_BELT_LIFETIME = dt.timedelta(hours=48)

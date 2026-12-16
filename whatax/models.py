@@ -586,6 +586,11 @@ class MoonExtraction(models.Model):
         return f"{self.structure} chunk @ {self.chunk_arrival_time}"
 
     @property
+    def is_awaiting_fracture(self) -> bool:
+        """Chunk has arrived but hasn't been fractured (manual window before auto-fracture)."""
+        return self.status not in self.TERMINAL_STATUSES and self.chunk_arrival_time <= eve_now()
+
+    @property
     def dead_fraction(self) -> Decimal | None:
         if not self.total_good_ore_m3:
             return None

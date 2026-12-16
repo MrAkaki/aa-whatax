@@ -58,7 +58,7 @@ class StructuresNextPopTest(TestCase):
         self._extraction(s, self.now + dt.timedelta(days=5))
         self._extraction(s, self.now + dt.timedelta(days=2))  # earliest future
         self._extraction(s, self.now + dt.timedelta(days=9))
-        row = _structures_next_pop().get(pk=s.pk)
+        row = next(r for r in _structures_next_pop() if r.pk == s.pk)
         self.assertEqual(row.next_pop, self.now + dt.timedelta(days=2))
 
     def test_past_and_closed_extractions_ignored(self):
@@ -70,18 +70,29 @@ class StructuresNextPopTest(TestCase):
         self._extraction(
             s, self.now + dt.timedelta(days=4), status=MoonExtraction.Status.CANCELLED
         )
-        row = _structures_next_pop().get(pk=s.pk)
+        row = next(r for r in _structures_next_pop() if r.pk == s.pk)
         self.assertIsNone(row.next_pop)
+
+    def test_arrived_unfractured_chunk_is_next_pop_awaiting_fracture(self):
+        s = self._struct(900103, "D")
+        arrived = self._extraction(
+            s, self.now - dt.timedelta(hours=1), status=MoonExtraction.Status.ACTIVE
+        )
+        self._extraction(s, self.now + dt.timedelta(days=7))
+        row = next(r for r in _structures_next_pop() if r.pk == s.pk)
+        self.assertEqual(row.next_pop, arrived.chunk_arrival_time)
+        self.assertTrue(row.awaiting_fracture)
+        self.assertTrue(arrived.is_awaiting_fracture)
 
     def test_structure_without_extractions_has_no_next_pop(self):
         s = self._struct(900102, "C")
-        row = _structures_next_pop().get(pk=s.pk)
+        row = next(r for r in _structures_next_pop() if r.pk == s.pk)
         self.assertIsNone(row.next_pop)
 
     def test_all_structures_are_listed(self):
         self._struct(900103, "X")
         self._struct(900104, "Y")
-        self.assertEqual(_structures_next_pop().count(), 2)
+        self.assertEqual(len(_structures_next_pop()), 2)
 
 
 class PlannedPopTest(TestCase):

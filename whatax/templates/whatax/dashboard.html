@@ -40,7 +40,13 @@
                 {% for frag in bucket.upcoming %}
                   <tr>
                     <td>{{ frag.structure.name|default:frag.structure.structure_id }}</td>
-                    <td>{{ frag.chunk_arrival_time|date:"Y-m-d H:i" }}</td>
+                    <td>
+                      {{ frag.chunk_arrival_time|date:"Y-m-d H:i" }}
+                      {% if frag.is_awaiting_fracture %}
+                        <span class="badge bg-success">{% translate "Ready to fracture" %}</span>
+                        {% if frag.natural_decay_time %}<span class="text-muted small">{% translate "auto" %} {{ frag.natural_decay_time|date:"H:i" }}</span>{% endif %}
+                      {% endif %}
+                    </td>
                   </tr>
                 {% endfor %}
                 </tbody>

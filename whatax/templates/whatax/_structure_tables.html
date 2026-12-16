@@ -21,7 +21,7 @@
         <tr>
           <td>{{ s.name|default:s.structure_id }}</td>
           <td>{{ s.eve_solar_system.name|default:"—" }}</td>
-          <td>{% if s.next_pop %}{{ s.next_pop|date:"Y-m-d H:i" }}{% else %}<span class="text-muted">{% translate "none scheduled" %}</span>{% endif %}</td>
+          <td>{% if s.next_pop %}{{ s.next_pop|date:"Y-m-d H:i" }}{% if s.awaiting_fracture %} <span class="badge bg-success">{% translate "Ready to fracture" %}</span>{% endif %}{% else %}<span class="text-muted">{% translate "none scheduled" %}</span>{% endif %}</td>
           <td>{% if s.planned_pop_at %}{{ s.planned_pop_at|date:"Y-m-d H:i" }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
           <td>
             {% if s.fuel_days_left != None %}

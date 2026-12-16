@@ -78,9 +78,16 @@ def index(request):
     """Dashboard: moon pops, own 6-month mining graph, own char-ore, tax."""
     now = eve_now()
 
-    upcoming_frags = MoonExtraction.objects.filter(
-        chunk_arrival_time__gte=now, chunk_arrival_time__lte=now + dt.timedelta(days=2)
-    ).select_related("structure", "structure__group").order_by("chunk_arrival_time")
+    # Includes arrived-but-unfractured chunks (manual fracture window), flagged in the template.
+    upcoming_frags = (
+        MoonExtraction.objects.filter(
+            chunk_arrival_time__gte=now - moons.FRACTURE_READY_WINDOW,
+            chunk_arrival_time__lte=now + dt.timedelta(days=2),
+        )
+        .exclude(status__in=MoonExtraction.TERMINAL_STATUSES)
+        .select_related("structure", "structure__group")
+        .order_by("chunk_arrival_time")
+    )
     # Belt lifetime depends on the structure's stability rig (48-96h).
     current_frags = [
         e
@@ -425,7 +432,7 @@ def _group_by_moongroup(items, group_of):
 
 
 def _structures_next_pop():
-    """All mining structures annotated with their next upcoming pop."""
+    """All mining structures annotated with their next pop (``awaiting_fracture`` if arrived)."""
     from whatax.models import MiningStructure
 
     now = eve_now()
@@ -434,19 +441,23 @@ def _structures_next_pop():
         MoonExtraction.Status.DEAD,
         MoonExtraction.Status.CANCELLED,
     ]
-    return (
+    structures = list(
         MiningStructure.objects.select_related(
             "corporation", "eve_solar_system", "group"
         )
         .annotate(
             next_pop=Min(
                 "extractions__chunk_arrival_time",
-                filter=Q(extractions__chunk_arrival_time__gte=now)
+                # An arrived chunk awaiting fracture is still the next pop.
+                filter=Q(extractions__chunk_arrival_time__gte=now - moons.FRACTURE_READY_WINDOW)
                 & ~Q(extractions__status__in=closed),
             )
         )
         .order_by("name", "structure_id")
     )
+    for s in structures:
+        s.awaiting_fracture = s.next_pop is not None and s.next_pop <= now
+    return structures
 
 
 def _structure_pop_warnings(structures):
