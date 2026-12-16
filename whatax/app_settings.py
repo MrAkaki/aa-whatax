@@ -32,6 +32,9 @@ WHATAX_DEAD_COUNT_FROM_POP = bool(_get("WHATAX_DEAD_COUNT_FROM_POP", True))
 # Hours before the pop to start counting (ledger rows are date-granular).
 WHATAX_DEAD_POP_LEAD_HOURS = int(_get("WHATAX_DEAD_POP_LEAD_HOURS", 2))
 
+# Skip the jackpot notice when less than this many hours of belt are left (nobody can act on it).
+WHATAX_JACKPOT_MIN_HOURS_LEFT = int(_get("WHATAX_JACKPOT_MIN_HOURS_LEFT", 3))
+
 # --- Seed defaults for a new TaxConfiguration row (not the runtime authority) ---
 
 # Refined-value efficiency factor seed.

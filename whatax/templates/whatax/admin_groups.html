@@ -80,4 +80,48 @@
 {% empty %}
   <p class="text-muted">{% translate "No groups yet — create one above." %}</p>
 {% endfor %}
+
+<div class="card mb-3">
+  <div class="card-header">{% translate "Stability rigs (belt lifetime)" %}</div>
+  <div class="card-body table-responsive">
+    <p class="small text-muted">
+      {% translate "Moon Drilling Stability rigs keep a fractured belt alive longer: none 48h, Stability I 72h, Stability II 96h. “Detected” comes from corp assets (rig detection token on the Admin tab); set an override when there is no token or detection is wrong." %}
+    </p>
+    <table class="table table-sm table-striped">
+      <thead><tr>
+        <th>{% translate "Structure" %}</th><th>{% translate "Detected" %}</th>
+        <th>{% translate "Override" %}</th><th>{% translate "Belt lifetime" %}</th>
+      </tr></thead>
+      <tbody>
+      {% for s in rig_structures %}
+        <tr>
+          <td>{{ s }}</td>
+          <td>
+            {% if s.detected_stability_rig %}{{ s.get_detected_stability_rig_display }}
+              <span class="text-muted small">({{ s.rigs_synced_at|date:"Y-m-d" }})</span>
+            {% else %}<span class="text-muted">{% translate "unknown" %}</span>{% endif %}
+          </td>
+          <td>
+            <form method="post" class="d-flex gap-1">
+              {% csrf_token %}
+              <input type="hidden" name="form" value="rig">
+              <input type="hidden" name="structure" value="{{ s.pk }}">
+              <select name="stability_rig_override" class="form-select form-select-sm w-auto">
+                <option value="" {% if not s.stability_rig_override %}selected{% endif %}>{% translate "Auto" %}</option>
+                {% for value, label in rig_choices %}
+                  <option value="{{ value }}" {% if s.stability_rig_override == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button class="btn btn-outline-primary btn-sm">{% translate "Save" %}</button>
+            </form>
+          </td>
+          <td>{{ s.belt_lifetime_hours }}h</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="text-muted">{% translate "No structures." %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}

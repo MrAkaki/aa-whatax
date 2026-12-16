@@ -84,8 +84,13 @@ def good_ore_ids_for(structure) -> set[int]:
     return (defaults - excludes) | includes
 
 
-# A popped belt despawns after 48h; ledger rows are date-granular, so allow the pop day + 2.
-BELT_LIFETIME_DAYS = 2
+# A fractured belt lasts 48h. Standup M-Set Moon Drilling Stability rigs extend it
+# (SDE attr 2708 moonRigAsteroidDecayBonus: T1 +50% = 72h, T2 +100% = 96h).
+BASE_BELT_LIFETIME = dt.timedelta(hours=48)
+STABILITY_RIG_TYPE_IDS = {46325: "t1", 46326: "t2"}  # -> MiningStructure.StabilityRig
+STABILITY_RIG_DECAY_BONUS_PCT = {"t1": 50, "t2": 100}
+# Longest any belt can live; bounds queries that can't know each structure's rig.
+MAX_BELT_LIFETIME = BASE_BELT_LIFETIME * (100 + max(STABILITY_RIG_DECAY_BONUS_PCT.values())) / 100
 
 
 def _pop_anchor(extraction) -> dt.datetime:
@@ -100,12 +105,13 @@ def mining_window(extraction) -> tuple[dt.date, dt.date]:
         start = (anchor - lead).date()
     else:
         start = min(extraction.chunk_arrival_time.date(), anchor.date())
-    return start, anchor.date() + dt.timedelta(days=BELT_LIFETIME_DAYS)
+    # Ledger rows are date-granular, so the window runs through the despawn day.
+    return start, despawn_time(extraction).date()
 
 
 def despawn_time(extraction) -> dt.datetime:
-    """When the popped belt expires (pop + 48h)."""
-    return _pop_anchor(extraction) + dt.timedelta(days=BELT_LIFETIME_DAYS)
+    """When the popped belt expires (pop + the structure's belt lifetime, 48-96h)."""
+    return _pop_anchor(extraction) + extraction.structure.belt_lifetime
 
 
 def live_extractions(now: dt.datetime | None = None, statuses=None):
@@ -115,9 +121,10 @@ def live_extractions(now: dt.datetime | None = None, statuses=None):
     from whatax.models import MoonExtraction
 
     now = now or eve_now()
-    cutoff = now - dt.timedelta(days=BELT_LIFETIME_DAYS + 1)
+    # Bounded by the longest rigged lifetime; per-belt despawn checks use despawn_time().
+    cutoff = now - MAX_BELT_LIFETIME - dt.timedelta(days=1)
     statuses = statuses or (MoonExtraction.Status.POPPED,)
-    return MoonExtraction.objects.filter(status__in=statuses).filter(
+    return MoonExtraction.objects.select_related("structure").filter(status__in=statuses).filter(
         Q(popped_at__gte=cutoff)
         | Q(popped_at__isnull=True, natural_decay_time__gte=cutoff)
         | Q(popped_at__isnull=True, natural_decay_time__isnull=True, chunk_arrival_time__gte=cutoff)
@@ -152,23 +159,46 @@ def jackpot_mined(extraction) -> dict[int, int]:
     return {r["ore_type_id"]: r["units"] for r in rows}
 
 
+def ore_variant_map(ore_type_ids) -> dict[int, int]:
+    """Map each given moon ore and its fractured variants to the given ore's type ID.
+
+    Notifications list only base ores, but a fractured belt also spawns variants
+    (e.g. "Brimful Zeolites", jackpot "Glistening Zeolites") that the mining ledger
+    records under their own type IDs. A variant's name is the base name with a prefix.
+    """
+    ids = set(ore_type_ids)
+    mapping = {tid: tid for tid in ids}
+    bases = {t.name: t.id for t in EveType.objects.filter(id__in=ids)}
+    if not bases:
+        return mapping
+    for variant_id, name in EveType.objects.filter(
+        eve_group_id__in=MOON_ORE_GROUP_IDS
+    ).exclude(id__in=ids).values_list("id", "name"):
+        base_id = next((bid for bname, bid in bases.items() if name.endswith(f" {bname}")), None)
+        if base_id is not None:
+            mapping[variant_id] = base_id
+    return mapping
+
+
 def mined_by_ore(extraction, ore_type_ids) -> dict[int, Decimal]:
-    """m³ mined per ore type (ledger quantity × per-unit volume) within the belt's lifetime."""
+    """m³ mined per ore type within the belt's lifetime, its variants folded into it."""
     from whatax.models import MiningLedgerEntry
 
     window_start, window_end = mining_window(extraction)
+    to_base = ore_variant_map(ore_type_ids)
     volumes = {
-        t.id: Decimal(str(t.volume or 0)) for t in EveType.objects.filter(id__in=ore_type_ids)
+        t.id: Decimal(str(t.volume or 0)) for t in EveType.objects.filter(id__in=to_base)
     }
     rows = MiningLedgerEntry.objects.filter(
         structure=extraction.structure,
-        ore_type_id__in=ore_type_ids,
+        ore_type_id__in=to_base,
         recorded_date__gte=window_start,
         recorded_date__lte=window_end,
     )
     mined: dict[int, Decimal] = {}
     for r in rows:
-        mined[r.ore_type_id] = mined.get(r.ore_type_id, Decimal("0")) + (
+        base_id = to_base[r.ore_type_id]
+        mined[base_id] = mined.get(base_id, Decimal("0")) + (
             Decimal(r.quantity) * volumes.get(r.ore_type_id, Decimal("0"))
         )
     return mined
@@ -183,14 +213,20 @@ def leftovers(extraction) -> list[tuple]:
 
 
 def unnotified_despawned_extractions(now: dt.datetime | None = None):
-    """Popped belts that despawned within the last day and haven't had a despawn notice."""
+    """Popped belts that despawned within the last day and haven't had a despawn notice.
+
+    Held until the structure's ledger has synced past the despawn, so the left-overs
+    include the last mining before the belt expired.
+    """
     now = now or eve_now()
     recent = now - dt.timedelta(days=1)
-    return [
-        e
-        for e in live_extractions(now).filter(notified_despawn_at__isnull=True)
-        if recent <= despawn_time(e) <= now
-    ]
+    result = []
+    for e in live_extractions(now).filter(notified_despawn_at__isnull=True):
+        despawn = despawn_time(e)
+        synced = e.structure.last_ledger_sync
+        if recent <= despawn <= now and synced is not None and synced >= despawn:
+            result.append(e)
+    return result
 
 
 def unnotified_dead_extractions(now: dt.datetime | None = None):
@@ -201,7 +237,7 @@ def unnotified_dead_extractions(now: dt.datetime | None = None):
     return MoonExtraction.objects.filter(
         status=MoonExtraction.Status.DEAD,
         notified_dead_at__isnull=True,
-        dead_at__gte=now - dt.timedelta(days=BELT_LIFETIME_DAYS),
+        dead_at__gte=now - MAX_BELT_LIFETIME,
     )
 
 
@@ -233,9 +269,10 @@ def recompute_dead(extraction, threshold: Decimal | None = None) -> bool:
 
     extraction.total_good_ore_m3 = total
 
-    # Numerator: good ore mined (ledger quantity × per-unit volume) within this belt's
-    # lifetime only; later mining at the same structure belongs to later extractions.
-    mined = sum(mined_by_ore(extraction, good_ore_ids).values(), Decimal("0"))
+    # Numerator: the chunk's good ores (variants folded in, to match the denominator)
+    # mined within this belt's lifetime only; later mining belongs to later extractions.
+    good_in_chunk = [o.ore_type_id for o in ores if o.ore_type_id in good_ore_ids]
+    mined = sum(mined_by_ore(extraction, good_in_chunk).values(), Decimal("0"))
     extraction.mined_good_ore_m3 = mined
 
     crossed = False

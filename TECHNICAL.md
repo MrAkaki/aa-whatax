@@ -244,6 +244,19 @@ correct.
 | `eve_type` | FK `EveType` PROTECT null | Structure type. |
 | `is_active` | Bool | **Per-structure exclusion toggle** (Admin tab). `False` = exclude this structure's mining from tax. |
 | `last_ledger_sync` | DateTime null | Watermark. |
+| `detected_stability_rig` | Char(`none`/`t1`/`t2`) blank | Moon Drilling Stability rig read from corp assets by `sync_structure_rigs`; blank = never read. |
+| `stability_rig_override` | Char(`none`/`t1`/`t2`) blank | Admin-set rig (Moon groups page); blank = use detected. |
+| `rigs_synced_at` | DateTime null | Last assets read. |
+
+> **Belt lifetime.** A fractured belt despawns 48h after the pop. Standup M-Set
+> Moon Drilling Stability rigs extend that (SDE attr 2708
+> `moonRigAsteroidDecayBonus`): **Stability I** (type 46325) +50% = **72h**,
+> **Stability II** (46326) +100% = **96h**. The effective rig is
+> `override or detected or none` (`MiningStructure.belt_lifetime`); it drives
+> `despawn_time`, the dead-% mining window, the despawn notice/report and the
+> jackpot hours-left check. Queries that can't see the rig use the 96h maximum
+> as their bound and filter per belt. The rig's +20%/+24% fracture-delay bonus
+> needs no handling: `autoTime` in the started notification already includes it.
 
 **`GoodOreDefault`** — the global good-ore set: ores that "count" at every
 structure by default. Seeded with all moon ore types by `whatax_seed_good_ores`.
@@ -487,6 +500,7 @@ tokens directly.
 | Moon extractions | `esi-industry.read_corporation_mining.v1` | (same) |
 | Corp wallet journal | `esi-wallet.read_corporation_wallets.v1` | Char with Accountant / Junior Accountant. |
 | Corp notifications (moon events) | `esi-characters.read_notifications.v1` | Any corp member char (delivers corp notifications). |
+| Corp assets (rig detection, **optional**) | `esi-assets.read_corporation_assets.v1` | Director char in each structure-owning corp. Separate "Rig detection" token on the Admin tab; without it, rigs come only from the admin override. |
 
 > ESI corp endpoints additionally require the *in-game role* on the character
 > behind the token (Director/Accountant/Station Manager). A token with the
@@ -812,7 +826,8 @@ manage via `django-celery-beat` admin.
 
 | Task | Cadence | Purpose |
 |---|---|---|
-| `whatax.sync_structures` | daily | Refresh `MiningStructure`. |
+| `whatax.sync_structures` | daily | Refresh `MiningStructure`; then queues `sync_structure_rigs`. |
+| `whatax.sync_structure_rigs` | (chained after `sync_structures`) | Read corp assets rig slots → `detected_stability_rig`. Corps without an assets token are skipped. |
 | `whatax.sync_mining_ledger` | every 1–3h | Land observer ledger rows. |
 | `whatax.sync_moon_extractions` | hourly | Extraction schedule. |
 | `whatax.poll_corp_notifications` | every 15–30 min | Moon pop/fracture events. |
@@ -998,6 +1013,7 @@ WHATAX_LEDGER_LOOKBACK_DAYS  = 30        # ESI observer depth
 WHATAX_DEAD_THRESHOLD        = 0.925     # good-ore fraction for "dead"
 WHATAX_DEAD_COUNT_FROM_POP   = True      # count mining only from pop - lead (False: from chunk arrival)
 WHATAX_DEAD_POP_LEAD_HOURS   = 2         # hours before the pop to start counting
+WHATAX_JACKPOT_MIN_HOURS_LEFT = 3         # skip the jackpot notice when less belt time than this is left
 
 # Seed defaults only — the live values are TaxConfiguration fields (Admin tab):
 WHATAX_REPROCESSING_YIELD_DEFAULT   = 0.906

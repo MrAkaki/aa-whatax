@@ -128,6 +128,7 @@ class RegisteredToken(models.Model):
     class Purpose(models.TextChoices):
         STRUCTURES = "structures", _("Structures & moons")
         WALLET = "wallet", _("Payment wallet")
+        ASSETS = "assets", _("Rig detection (corp assets)")
 
     token = models.OneToOneField(
         "esi.Token", on_delete=models.CASCADE, related_name="whatax_registration"
@@ -172,6 +173,13 @@ class MoonGroup(models.Model):
 class MiningStructure(models.Model):
     """A corp-owned refinery/drill (an ESI mining *observer*)."""
 
+    class StabilityRig(models.TextChoices):
+        """Standup M-Set Moon Drilling Stability rig fitted (extends belt lifetime)."""
+
+        NONE = "none", _("None")
+        T1 = "t1", _("Stability I")
+        T2 = "t2", _("Stability II")
+
     structure_id = models.BigIntegerField(unique=True, help_text=_("ESI structure id; doubles as observer_id."))
     corporation = models.ForeignKey(EveCorporationInfo, on_delete=models.PROTECT, related_name="+")
     name = models.CharField(max_length=255, blank=True)
@@ -206,11 +214,43 @@ class MiningStructure(models.Model):
         blank=True,
         help_text=_("Set when an off-schedule DM went out; cleared when the pop realigns."),
     )
+    detected_stability_rig = models.CharField(
+        max_length=4,
+        choices=StabilityRig.choices,
+        blank=True,
+        help_text=_("Stability rig read from corp assets; blank = never read (no assets token)."),
+    )
+    stability_rig_override = models.CharField(
+        max_length=4,
+        choices=StabilityRig.choices,
+        blank=True,
+        help_text=_("Admin-set stability rig; blank = use the detected one."),
+    )
+    rigs_synced_at = models.DateTimeField(
+        null=True, blank=True, help_text=_("Last time rigs were read from corp assets.")
+    )
 
     objects = MiningStructureManager()
 
     def __str__(self):
         return self.name or str(self.structure_id)
+
+    @property
+    def stability_rig(self) -> str:
+        """Effective rig: the admin override wins, then detection, else none."""
+        return self.stability_rig_override or self.detected_stability_rig or self.StabilityRig.NONE
+
+    @property
+    def belt_lifetime(self) -> dt.timedelta:
+        """How long a fractured belt from this drill lasts before it despawns."""
+        from whatax.core.moons import BASE_BELT_LIFETIME, STABILITY_RIG_DECAY_BONUS_PCT
+
+        bonus = STABILITY_RIG_DECAY_BONUS_PCT.get(self.stability_rig, 0)
+        return BASE_BELT_LIFETIME * (100 + bonus) / 100
+
+    @property
+    def belt_lifetime_hours(self) -> int:
+        return int(self.belt_lifetime.total_seconds() // 3600)
 
     @property
     def fuel_days_left(self):

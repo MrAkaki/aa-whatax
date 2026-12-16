@@ -11,7 +11,7 @@ from django.core.cache import cache
 from esi.exceptions import ESIBucketLimitException, HTTPNotModified
 from eveuniverse.models import EveMoon, EveSolarSystem, EveType
 
-from whatax import providers
+from whatax import app_settings, providers
 from whatax.core import matching, moons, tax
 from whatax.core.config import get_config
 from whatax.core.timeutils import eve_now, month_bounds, previous_month
@@ -169,6 +169,56 @@ def sync_structures():
         MiningStructure.objects.filter(
             corporation__corporation_id__in=processed_corps
         ).exclude(structure_id__in=seen_ids).delete()
+    sync_structure_rigs.delay()
+
+
+# Optional: corp assets are the only ESI view of fitted rigs (Director role required).
+_ASSETS_SCOPE = "esi-assets.read_corporation_assets.v1"
+
+
+@shared_task(**_RETRY)
+def sync_structure_rigs():
+    """Detect Moon Drilling Stability rigs (belt lifetime) from each refinery's rig slots."""
+    if not _enabled():
+        return
+    from whatax.models import MiningStructure
+
+    with _lock("sync_structure_rigs") as ok:
+        if not ok:
+            return
+        for corp_id in _corps_with_token(_ASSETS_SCOPE):
+            structures = {
+                s.structure_id: s
+                for s in MiningStructure.objects.filter(corporation__corporation_id=corp_id)
+            }
+            if not structures:
+                continue
+            token = _corp_token(corp_id, _ASSETS_SCOPE)
+            if token is None:
+                logger.warning("whatax: no assets token for corp %s", corp_id)
+                continue
+            # Force refresh: a 304 would read as "no rigs" and wipe every detection.
+            rows = _results(
+                providers.esi.client.Assets.GetCorporationsCorporationIdAssets(
+                    corporation_id=corp_id, token=token
+                ),
+                force_refresh=True,
+            )
+            found: dict[int, str] = {}
+            for row in rows:
+                rig = moons.STABILITY_RIG_TYPE_IDS.get(getattr(row, "type_id", None))
+                if rig is None or row.location_id not in structures:
+                    continue
+                flag = getattr(row.location_flag, "value", row.location_flag)
+                if str(flag).startswith("RigSlot"):
+                    found[row.location_id] = rig
+            now = eve_now()
+            for structure_id, structure in structures.items():
+                structure.detected_stability_rig = found.get(
+                    structure_id, MiningStructure.StabilityRig.NONE
+                )
+                structure.rigs_synced_at = now
+                structure.save(update_fields=["detected_stability_rig", "rigs_synced_at"])
 
 
 @shared_task(**_RETRY)
@@ -409,10 +459,13 @@ def sweep_structure_health():
         if not ok:
             return
 
+        min_jackpot_left = dt.timedelta(hours=app_settings.WHATAX_JACKPOT_MIN_HOURS_LEFT)
         # Jackpots only show up in the mining ledger (fracture notifications list base ores).
         for extraction in moons.live_extractions(
             statuses=(MoonExtraction.Status.POPPED, MoonExtraction.Status.DEAD)
         ).filter(notified_jackpot_at__isnull=True):
+            if moons.despawn_time(extraction) - eve_now() < min_jackpot_left:
+                continue
             if jackpot := moons.jackpot_mined(extraction):
                 notify_moon_jackpot(extraction, jackpot)
 

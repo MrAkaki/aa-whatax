@@ -30,7 +30,10 @@
               </span>
             {% else %}<span class="text-muted">—</span>{% endif %}
           </td>
-          <td>{% if not s.is_active %}<span class="badge bg-secondary">{% translate "inactive" %}</span>{% endif %}</td>
+          <td>
+            {% if s.stability_rig != "none" %}<span class="badge bg-info" title="{% translate 'Stability rig: belt lifetime' %}">{{ s.get_stability_rig_override_display|default:s.get_detected_stability_rig_display }} · {{ s.belt_lifetime_hours }}h</span>{% endif %}
+            {% if not s.is_active %}<span class="badge bg-secondary">{% translate "inactive" %}</span>{% endif %}
+          </td>
         </tr>
       {% endfor %}
       </tbody>

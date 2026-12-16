@@ -26,8 +26,10 @@ STRUCTURE_TOKEN_SCOPES = [
     "esi-characters.read_notifications.v1",  # corp moon pop/started notifications
 ]
 WALLET_TOKEN_SCOPES = ["esi-wallet.read_corporation_wallets.v1"]
+# Optional, per structure-owning corp: Director char; rig slots -> belt lifetime.
+RIG_TOKEN_SCOPES = ["esi-assets.read_corporation_assets.v1"]
 
-from whatax.core import matching, tax
+from whatax.core import matching, moons, tax
 from whatax.core.aggregation import (
     allowed_character_rows,
     player_ore_breakdown,
@@ -79,9 +81,14 @@ def index(request):
     upcoming_frags = MoonExtraction.objects.filter(
         chunk_arrival_time__gte=now, chunk_arrival_time__lte=now + dt.timedelta(days=2)
     ).select_related("structure", "structure__group").order_by("chunk_arrival_time")
-    current_frags = MoonExtraction.objects.filter(
-        status=MoonExtraction.Status.POPPED, popped_at__gte=now - dt.timedelta(days=2)
-    ).select_related("structure", "structure__group").order_by("popped_at")
+    # Belt lifetime depends on the structure's stability rig (48-96h).
+    current_frags = [
+        e
+        for e in MoonExtraction.objects.filter(
+            status=MoonExtraction.Status.POPPED, popped_at__gte=now - moons.MAX_BELT_LIFETIME
+        ).select_related("structure", "structure__group").order_by("popped_at")
+        if moons.despawn_time(e) > now
+    ]
 
     # --- My mining: refined ISK value over the latest six periods (snapshots) ---
     chart_periods = list(TaxPeriod.objects.all()[:6])[::-1]  # newest-first -> chronological
@@ -766,6 +773,11 @@ def admin_config(request):
             .require_scopes(WALLET_TOKEN_SCOPES)
             .require_valid()
         ),
+        "rig_tokens": _annotate_corporations(
+            Token.objects.filter(whatax_registration__isnull=False)
+            .require_scopes(RIG_TOKEN_SCOPES)
+            .require_valid()
+        ),
     }
     return render(request, "whatax/admin.html", context)
 
@@ -831,6 +843,17 @@ def add_wallet_token(request, token):
         request,
         f"Wallet token added for {token.character_name} — payment corp set to {corp}.",
     )
+    return redirect("whatax:admin")
+
+
+@admin_required
+@token_required(scopes=RIG_TOKEN_SCOPES)
+def add_rigs_token(request, token):
+    """Add a corp-assets token so structure rigs (belt lifetime) are detected."""
+    RegisteredToken.objects.update_or_create(
+        token=token, defaults={"purpose": RegisteredToken.Purpose.ASSETS}
+    )
+    messages.success(request, f"Rig detection token added for {token.character_name}.")
     return redirect("whatax:admin")
 
 
@@ -984,12 +1007,28 @@ def admin_groups(request):
             structure.recompute_planned_pop()
             messages.success(request, f"{structure} assigned.")
             return redirect("whatax:admin_groups")
+        elif which == "rig":
+            structure = get_object_or_404(MiningStructure, pk=request.POST.get("structure"))
+            override = request.POST.get("stability_rig_override", "")
+            if override and override not in MiningStructure.StabilityRig.values:
+                messages.error(request, "Unknown stability rig.")
+                return redirect("whatax:admin_groups")
+            # Blank = auto (use the rig detected from corp assets).
+            structure.stability_rig_override = override
+            structure.save(update_fields=["stability_rig_override"])
+            messages.success(
+                request,
+                f"{structure}: belt lifetime now {structure.belt_lifetime_hours}h.",
+            )
+            return redirect("whatax:admin_groups")
 
     context = {
         "active_tab": "admin",
         "group_form": group_form,
         "groups": MoonGroup.objects.prefetch_related("structures").order_by("name"),
         "unassigned": MiningStructure.objects.filter(group__isnull=True).order_by("name"),
+        "rig_structures": MiningStructure.objects.order_by("name", "structure_id"),
+        "rig_choices": MiningStructure.StabilityRig.choices,
     }
     return render(request, "whatax/admin_groups.html", context)
 

@@ -60,6 +60,28 @@
           </a>
         {% endif %}
       </div>
+      <div class="col-md-6">
+        <h6>{% translate "Rig detection (optional)" %}</h6>
+        <p class="small text-muted mb-2">
+          {% translate "Grant from a Director-role char in each structure-owning corp. Reads corp assets to find Moon Drilling Stability rigs, which make belts last longer (Stability I 72h, Stability II 96h instead of 48h). Without it, set rigs by hand under Moon groups." %}
+        </p>
+        <ul class="list-unstyled small">
+          {% for token in rig_tokens %}
+            <li class="d-flex align-items-center gap-2 mb-1">
+              <span>{{ token.character_name }}{% if token.corporation_name %} — {{ token.corporation_name }}{% endif %}</span>
+              <form method="post" action="{% url 'whatax:remove_token' token.pk %}" class="d-inline">
+                {% csrf_token %}
+                <button class="btn btn-outline-danger btn-sm">{% translate "Remove" %}</button>
+              </form>
+            </li>
+          {% empty %}
+            <li class="text-muted">{% translate "No token — rigs are only what an admin sets." %}</li>
+          {% endfor %}
+        </ul>
+        <a href="{% url 'whatax:add_rigs_token' %}" class="btn btn-outline-primary btn-sm">
+          <i class="fas fa-plus"></i> {% translate "Add rig detection token" %}
+        </a>
+      </div>
     </div>
   </div>
 </div>

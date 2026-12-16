@@ -24,7 +24,7 @@ esi = ESIClientProvider(
     ua_version=__version__,
     ua_url="https://github.com/MrAkaki/aa-whatax",
     # Only the tags whose operations this app calls (see whatax/tasks.py).
-    tags=["Corporation", "Industry", "Character", "Wallet"],
+    tags=["Assets", "Corporation", "Industry", "Character", "Wallet"],
 )
 
 

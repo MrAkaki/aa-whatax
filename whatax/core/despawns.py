@@ -60,8 +60,11 @@ def despawned_ores(year: int, month: int, now: dt.datetime | None = None) -> lis
         recorded_date__lte=max(w[1] for w in windows.values()),
         quantity__gt=0,
     ).values_list("structure_id", "ore_type_id", "recorded_date")
+    # Brimful/jackpot variants are logged under their own type IDs; count them as the base ore.
+    to_base = moons.ore_variant_map({o.ore_type_id for e in extractions for o in e.ores.all()})
     for structure_id, ore_type_id, date in ledger:
-        mined.setdefault((structure_id, ore_type_id), set()).add(date)
+        base_id = to_base.get(ore_type_id, ore_type_id)
+        mined.setdefault((structure_id, base_id), set()).add(date)
 
     rows = []
     for e in extractions:

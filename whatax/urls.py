@@ -78,5 +78,6 @@ urlpatterns = [
     ),
     path("admin/token/structures/", views.add_structures_token, name="add_structures_token"),
     path("admin/token/wallet/", views.add_wallet_token, name="add_wallet_token"),
+    path("admin/token/rigs/", views.add_rigs_token, name="add_rigs_token"),
     path("admin/token/<int:token_id>/remove/", views.remove_token, name="remove_token"),
 ]
