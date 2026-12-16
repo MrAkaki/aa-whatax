@@ -209,11 +209,11 @@ def despawns(request):
         )
         writer = csv.writer(response)
         writer.writerow(
-            ["moon", "day_pop", "ore_despawned", "volume_m3", "pct_of_chunk", "pop_despawn_pct", "good_ore"]
+            ["moon", "structure", "day_pop", "ore_despawned", "volume_m3", "pct_of_chunk", "pop_despawn_pct", "good_ore"]
         )
         for r in rows:
             writer.writerow(
-                [r["moon"], r["pop"].date().isoformat(), r["ore"], r["volume_m3"],
+                [r["moon"], str(r["structure"]), r["pop"].date().isoformat(), r["ore"], r["volume_m3"],
                  r["pct_of_chunk"], r["pop_despawn_pct"], "yes" if r["is_good_ore"] else "no"]
             )
         return response

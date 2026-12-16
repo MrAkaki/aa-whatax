@@ -6,8 +6,6 @@
   <div class="card-header d-flex justify-content-between align-items-center">
     <span>{% translate "Ore despawned per pop" %}</span>
     <span class="d-flex align-items-center gap-2">
-      <a class="btn btn-sm btn-outline-secondary"
-         href="?year={{ sel_year }}&month={{ sel_month }}&format=csv">{% translate "CSV" %}</a>
       <span class="btn-group btn-group-sm">
         <a class="btn btn-outline-primary" href="?year={{ prev_year }}&month={{ prev_month }}"
            title="{% translate 'Previous month' %}">&larr;</a>
@@ -28,6 +26,7 @@
     <table class="table table-sm table-striped whatax-paginate">
       <thead><tr>
         <th data-search-col>{% translate "Moon" %}</th>
+        <th data-search-col>{% translate "Structure" %}</th>
         <th>{% translate "Pop (EVE)" %}</th>
         <th data-search-col>{% translate "Ore despawned" %}</th>
         <th class="text-end">{% translate "Volume m³" %}</th>
@@ -39,6 +38,7 @@
       {% for r in rows %}
         <tr>
           <td>{{ r.moon }}</td>
+          <td>{{ r.structure }}</td>
           <td>{{ r.pop|date:"Y-m-d H:i" }}</td>
           <td>{{ r.ore }}</td>
           <td class="text-end">{{ r.volume_m3|floatformat:0 }}</td>
@@ -47,7 +47,7 @@
           <td>{% if r.is_good_ore %}{% translate "Yes" %}{% else %}{% translate "No" %}{% endif %}</td>
         </tr>
       {% empty %}
-        <tr><td colspan="7" class="text-muted">{% translate "No despawned ore recorded for this month." %}</td></tr>
+        <tr><td colspan="8" class="text-muted">{% translate "No despawned ore recorded for this month." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

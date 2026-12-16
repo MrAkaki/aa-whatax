@@ -11,6 +11,7 @@
   <script src="{% static 'whatax/js/pagination.js' %}" defer></script>
   <script src="{% static 'whatax/js/sort.js' %}" defer></script>
   <script src="{% static 'whatax/js/search.js' %}" defer></script>
+  <script src="{% static 'whatax/js/export.js' %}" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -24,7 +25,7 @@
     {% endfor %}
   {% endif %}
 
-  <div class="mt-3">
+  <div class="mt-3 whatax-content">
     {% block whatax_content %}{% endblock %}
   </div>
 {% endblock %}
